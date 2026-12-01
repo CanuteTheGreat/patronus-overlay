@@ -1,0 +1,11 @@
+name: ci
+on:
+  push:
+jobs:
+  iuse-documented:
+    runs-on: colo-light-x86_64
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: every IUSE flag documented in metadata.xml
+        run: .ci/check-iuse-documented.sh
