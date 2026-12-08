@@ -26,14 +26,14 @@ IUSE="
 	+web +cli +api
 	dashboard
 	+nftables iptables
-	+dhcp +dns +unbound bind dnsmasq kea +ntp
+	+dhcp +dns +unbound bind dnsmasq kea +ntp gps
 	+vpn wireguard openvpn ipsec
 	+multiwan
 	ha
 	+monitoring prometheus netflow collectd
 	+captive-portal
 	intrusion-detection suricata snort
-	syslog igmp mdns nat64 l2tp upnp vrf web-proxy dynamic-routing sdwan
+	syslog igmp mdns udp-relay kea-ddns nat64 l2tp upnp vrf web-proxy reverse-proxy dynamic-routing sdwan
 	+vlan qos +tc
 	certificates acme certbot
 	ldap radius +totp +plugins
@@ -56,11 +56,13 @@ REQUIRED_USE="
 	|| ( nftables iptables )
 	|| ( systemd openrc )
 	dns? ( || ( unbound bind dnsmasq ) )
+	gps? ( ntp )
 	vpn? ( || ( wireguard openvpn ipsec ) )
 	intrusion-detection? ( || ( suricata snort ) )
 	certificates? ( || ( acme certbot ) )
 	wireless? ( || ( hostapd iwd ) )
 	wifi-ap? ( segmentation )
+	kea-ddns? ( dhcp )
 	squid? ( !tinyproxy )
 	tinyproxy? ( !squid )
 	geoip2? ( !geoip )
@@ -69,6 +71,9 @@ REQUIRED_USE="
 	dnsmasq? ( !bind )
 "
 
+# DNS filtering catalog (USE=dns, docs/DNS-FILTERING.md): Unbound's rpz: module (rpz-log, rpz-action-override)
+# needs >= 1.13; the lists are downloaded with curl; the allow list's regular expressions are a crate
+# (regex-lite), nothing to install.
 # DHCP server (USE=dhcp): Kea (USE=kea; RA via radvd) or dnsmasq (DHCPv4/v6,
 # RA and relay in one daemon). Relays always use dnsmasq. Patronus writes the
 # config these packages' own init scripts read (/etc/kea, /etc/dnsmasq.conf,
@@ -77,6 +82,7 @@ REQUIRED_USE="
 # kernels without CONFIG_NF_CONNTRACK_PROCFS (no /proc/net/nf_conntrack).
 # (No comments inside RDEPEND: Portage would parse '#' as an atom.)
 RDEPEND="
+	net-firewall/patronus-motd
 	acct-user/patronus
 	sys-auth/pambase
 	sys-libs/pam
@@ -89,10 +95,12 @@ RDEPEND="
 		!kea? ( net-dns/dnsmasq )
 	)
 	ntp? ( net-misc/chrony )
+	kea-ddns? ( net-misc/kea )
+	gps? ( sci-geosciences/gpsd )
 	dns? (
-		unbound? ( net-dns/unbound )
+		unbound? ( >=net-dns/unbound-1.13 net-misc/curl )
 		bind? ( net-dns/bind )
-		dnsmasq? ( net-dns/dnsmasq )
+		dnsmasq? ( net-dns/dnsmasq net-misc/curl )
 	)
 	vpn? (
 		wireguard? ( net-vpn/wireguard-tools )
@@ -111,6 +119,7 @@ RDEPEND="
 	l2tp? ( net-dialup/xl2tpd net-dialup/ppp )
 	upnp? ( net-misc/miniupnpd[nftables] )
 	web-proxy? ( net-proxy/squid )
+	reverse-proxy? ( net-proxy/haproxy )
 	dynamic-routing? ( net-misc/frr )
 	netflow? ( net-analyzer/softflowd )
 	sdwan? ( net-vpn/wireguard-tools dev-libs/openssl:0= || ( net-misc/iputils sys-apps/busybox ) )
@@ -246,12 +255,15 @@ src_configure() {
 		$(usex syslog "syslog" "")
 		$(usex netflow "netflow" "")
 		$(usex igmp "igmp" "")
+		$(usex udp-relay "udp-relay" "")
+		$(usex kea-ddns "kea-ddns" "")
 		$(usex mdns "mdns" "")
 		$(usex nat64 "nat64" "")
 		$(usex l2tp "l2tp" "")
 		$(usex upnp "upnp" "")
 		$(usex vrf "vrf" "")
 		$(usex web-proxy "web-proxy" "")
+		$(usex reverse-proxy "reverse-proxy" "")
 		$(usex intrusion-detection "intrusion-detection" "")
 		$(usex dynamic-routing "dynamic-routing" "")
 		$(usex sdwan "sdwan-edge" "")
@@ -394,6 +406,8 @@ src_install() {
 		use syslog && webfeatures+=( syslog )
 		use netflow && webfeatures+=( netflow )
 		use igmp && webfeatures+=( igmp )
+		use udp-relay && webfeatures+=( udp-relay )
+		use kea-ddns && webfeatures+=( kea-ddns )
 		use mdns && webfeatures+=( mdns )
 		use nat64 && webfeatures+=( nat64 )
 		use l2tp && webfeatures+=( l2tp )
@@ -401,6 +415,7 @@ src_install() {
 		use vrf && webfeatures+=( vrf )
 		use openvpn && webfeatures+=( openvpn )
 		use web-proxy && webfeatures+=( web-proxy )
+		use reverse-proxy && webfeatures+=( reverse-proxy )
 		use intrusion-detection && webfeatures+=( intrusion-detection )
 		use dynamic-routing && webfeatures+=( dynamic-routing )
 		use sdwan && webfeatures+=( sdwan-edge )
@@ -443,6 +458,7 @@ src_install() {
 	if use systemd; then
 		systemd_dounit "${FILESDIR}/patronus-web.service"
 		systemd_dounit "${FILESDIR}/patronus-firewall.service"
+		systemd_dounit "${FILESDIR}/patronus-nic-names.service"
 		# root apply broker (lanes C, D) + per-interface DHCP client / pppd
 		systemd_dounit "${FILESDIR}/patronus-applyd.service"
 		# second boot pass: interfaces, routes and daemons once the network is up
@@ -466,6 +482,7 @@ src_install() {
 	if use openrc; then
 		newinitd "${FILESDIR}/patronus-web.initd" patronus-web
 		newinitd "${FILESDIR}/patronus-firewall.initd" patronus-firewall
+		newinitd "${FILESDIR}/patronus-nic-names.initd" patronus-nic-names
 		newinitd "${FILESDIR}/patronus-applyd.initd" patronus-applyd
 		newinitd "${FILESDIR}/patronus-services.initd" patronus-services
 		use gitops && newinitd "${FILESDIR}/patronus-gitops.initd" patronus-gitops
