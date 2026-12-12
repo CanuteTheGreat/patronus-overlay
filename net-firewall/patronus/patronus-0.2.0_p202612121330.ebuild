@@ -1,4 +1,4 @@
-# payload-src: 7215308e39e8d9cf5b0e02cc39bcfb6bc369b2e3
+# payload-src: 7dc7b89dba23649a3a174953a9a95260ab1b0248
 # Copyright 2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v3
 
@@ -157,7 +157,7 @@ pkg_preinst() {
 	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
 	type -P quickpkg >/dev/null || return 0
 	local v pkgdir
-	pkgdir=$(portageq pkgdir 2>/dev/null) || pkgdir=/var/cache/binpkgs
+	pkgdir=${PKGDIR:-/var/cache/binpkgs}   # portageq dies in ebuild scope; Portage exports PKGDIR
 	for v in ${REPLACING_VERSIONS}; do
 		compgen -G "${pkgdir}/${CATEGORY}/${PN}/${PN}-${v}*" >/dev/null && continue
 		quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" >/dev/null 2>&1 \
