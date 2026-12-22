@@ -1,4 +1,4 @@
-# payload-src: 122acfa47697418c331dd848f6ee2d5612d7bcfa
+# payload-src: d1c3e4507ce5948d517c38b7f5da1c66f79720f2
 # Copyright 2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v3
 
@@ -56,7 +56,7 @@ QA_PREBUILT="usr/bin/patronus-cli usr/bin/patronus-web usr/bin/patronus-install 
 
 IUSE="ha"
 RDEPEND="
-	ha? ( net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
+	ha? ( net-misc/iputils net-misc/openssh sys-process/procps sys-cluster/keepalived net-firewall/conntrack-tools )
 	dev-vcs/git
 	acct-user/patronus
 	acct-group/patronus
@@ -155,9 +155,6 @@ src_install() {
 	fperms 0700 /etc/patronus/certificates /etc/patronus/tls
 }
 
-# Rollback path of an upgrade: keep a binary package of the version that is about to be replaced (the image-built one has none), so
-#   emerge --usepkgonly --oneshot =net-firewall/patronus-<previous>      puts it back (dispatch-conf keeps the previous config revisions)
-# Best effort: a failure here never blocks the update.
 pkg_preinst() {
 	# Configuration merge base (docs/UPDATING.md "Configuration files"): the defaults of the version about to be replaced are what the
 	# NEW defaults are merged against. Shell, not the old binary: it predates `config merge`. No copy = a system from before this
@@ -171,6 +168,14 @@ pkg_preinst() {
 			fi
 		done
 	fi
+}
+
+# Rollback path of an upgrade: keep a binary package of the version that is about to be replaced (the image-built one has none), so
+#   emerge --usepkgonly --oneshot =net-firewall/patronus-<previous>      puts it back (dispatch-conf keeps the previous config revisions)
+# Best effort: a failure here never blocks the update.
+# Runs in pkg_setup, NOT pkg_preinst: preinst runs inside the merge while emerge holds the vdb lock (/var/db/.pkg.portage_lockfile) and
+# quickpkg needs the same lock, so it deadlocked forever (rustinion-daemon @world update hung 67 min, 2026-12-18). Setup holds no lock.
+pkg_setup() {
 	[[ -n ${REPLACING_VERSIONS} ]] || return 0
 	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
 	type -P quickpkg >/dev/null || return 0
@@ -178,7 +183,7 @@ pkg_preinst() {
 	pkgdir=${PKGDIR:-/var/cache/binpkgs}   # portageq dies in ebuild scope; Portage exports PKGDIR
 	for v in ${REPLACING_VERSIONS}; do
 		compgen -G "${pkgdir}/${CATEGORY}/${PN}/${PN}-${v}*" >/dev/null && continue
-		quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" >/dev/null 2>&1 \
+		timeout 300 quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" >/dev/null 2>&1 \
 			|| ewarn "could not keep a rollback binary package of ${PN}-${v}"
 	done
 }
