@@ -1,4 +1,4 @@
-# payload-src: 8b56ffdf385ebac456b0aa13583e34ddfbd2d3eb
+# payload-src: 978acc0cc33ed9e129c9ac2debdb1d43e659c76a
 # Copyright 2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v3
 
