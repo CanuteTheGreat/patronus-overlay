@@ -1,4 +1,4 @@
-# payload-src: 978acc0cc33ed9e129c9ac2debdb1d43e659c76a
+# payload-src: 1c4444bb4b8274031d552361fde78422b28f5c5c
 # Copyright 2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v3
 
@@ -95,6 +95,19 @@ src_install() {
 	dobin files/patronus-ha-leases
 	dosym patronus-cli /usr/bin/patronus
 
+	# the release file: version, channel, commit and build time of THIS payload (written by the application stage; a
+	# payload without one says unknown). Real file under /usr/lib, linked from /etc (CONFIG_PROTECT never freezes it).
+	{
+		echo "PATRONUS_TIER=standard"
+		if [[ -s buildinfo ]]; then cat buildinfo; else
+			printf 'PATRONUS_VERSION=%s\nPATRONUS_CHANNEL=unknown\nPATRONUS_COMMIT=unknown\nPATRONUS_BUILD_EPOCH=unknown\nPATRONUS_BUILD_TIME="unknown"\n' "${PV%%_p*}"
+		fi
+		echo "PATRONUS_PACKAGE=${PF}"
+	} > "${T}/patronus-release" || die
+	insinto /usr/lib
+	doins "${T}/patronus-release"
+	dosym ../usr/lib/patronus-release /etc/patronus-release
+
 	# Horcrux guest agent (x86_64 images; staged by the application stage): the host asks it about hibernate readiness and runs
 	# it through the QEMU agent channel, so the binary is what matters; the service (both inits) serves Horcrux Console.
 	# The package never enables it: patronus-qga-enable does, inside a Horcrux/QEMU guest only.
@@ -123,6 +136,10 @@ src_install() {
 	# monthly DB-IP country/ASN refresh behind the traffic insight page (the systemd twin is the .timer above)
 	exeinto /etc/cron.monthly
 	newexe files/patronus-ipdb.cron patronus-ipdb
+	# hourly trigger of the automatic update on OpenRC (the program decides; policy None = nothing happens)
+	exeinto /etc/cron.hourly
+	newexe files/patronus-autoupdate.cron patronus-autoupdate
+	keepdir /var/lib/patronus/autoupdate
 
 	insinto /etc/patronus
 	doins files/patronus.toml files/web-auth.toml
@@ -179,12 +196,19 @@ pkg_setup() {
 	[[ -n ${REPLACING_VERSIONS} ]] || return 0
 	[[ -z ${ROOT} || ${ROOT} == / ]] || return 0
 	type -P quickpkg >/dev/null || return 0
-	local v pkgdir
+	local v pkgdir out
 	pkgdir=${PKGDIR:-/var/cache/binpkgs}   # portageq dies in ebuild scope; Portage exports PKGDIR
 	for v in ${REPLACING_VERSIONS}; do
 		compgen -G "${pkgdir}/${CATEGORY}/${PN}/${PN}-${v}*" >/dev/null && continue
-		timeout 300 quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" >/dev/null 2>&1 \
-			|| ewarn "could not keep a rollback binary package of ${PN}-${v}"
+		# A binary merge runs this phase with the saved environment of the BUILD host's package, which carries its binpkg signing
+		# settings (BINPKG_GPG_SIGNING_*): quickpkg then tries to sign with a key no router has and dies with "GnuPG unlock failed",
+		# so no rollback package was ever kept on a binhost update (CI run 60274). Run it without the exported signing variables
+		# (a signing setup the administrator put in make.conf still applies), and say WHY when it fails.
+		# rollback-package-kept: marker read by ci/upgrade-path/update-guest.sh
+		out=$(timeout 300 env -u BINPKG_GPG_SIGNING_KEY -u BINPKG_GPG_SIGNING_GPG_HOME -u BINPKG_GPG_SIGNING_BASE_COMMAND \
+			-u BINPKG_GPG_SIGNING_DIGEST quickpkg --include-config=y "=${CATEGORY}/${PN}-${v}" 2>&1) \
+			&& compgen -G "${pkgdir}/${CATEGORY}/${PN}/${PN}-${v}*" >/dev/null \
+			|| ewarn "could not keep a rollback binary package of ${PN}-${v}: $(printf '%s' "${out}" | tail -n 2 | tr '\n' ' ')"
 	done
 }
 
