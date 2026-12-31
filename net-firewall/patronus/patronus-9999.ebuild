@@ -692,9 +692,11 @@ pkg_pretend() {
 	eerror "This member runs a high-availability pair on the old failover (v1, /etc/patronus/ha-fence.site)."
 	eerror "A running old pair is not converted: an old and a new router cannot work as a pair. Nothing was changed. The supported way:"
 	eerror "  1. Switch failover off on BOTH routers while they still run the old version (HA page, or: patronus ha-sync configure)."
-	eerror "     The internet line stays on the router that has it."
-	eerror "  2. Update the router that does not have the internet line, then the one that has it (this command, one after the other)."
-	eerror "  3. Pair the two routers again on the new version (HA page, Pair)."
+	eerror "  2. Update both routers: the one without the internet line first, then the one that has it (this command, one after the other)."
+	eerror "  3. Pair the two routers again on the new version (HA page), starting with the router that had the line."
+	eerror "What to expect: switching failover off on the router that has the line ends the internet line for the whole LAN (the old version gives it up,"
+	eerror "the other router does not take it); it is back about a minute after step 3. To keep this short, do the router without the line completely"
+	eerror "first (steps 1 and 2), then the other one: in the lab that was about 3.5 minutes without internet, 7 minutes when both are switched off first."
 	eerror "Details: docs/HA-MAINTENANCE.md. To update this member anyway: PATRONUS_ALLOW_V1_UPDATE=1 emerge ... (not for a running pair)."
 	die "refusing to update over an active v1 HA pair"
 }
@@ -731,6 +733,14 @@ pkg_postinst() {
 				&& mkdir -p "${EROOT}/var/lib/patronus/config-base" \
 				&& cp -p "${EROOT}/usr/share/patronus/defaults/${_g}" "${EROOT}/var/lib/patronus/config-base/${_g}"
 		done
+	fi
+	# A router whose old failover (v1) was switched off before this update still has the old controller's leftovers: its processes (they outlive
+	# the replace: the init script is gone), its WAN guard tables, the site file, the old virtual IPs and settings. Nothing converts them: they are
+	# retired, so that nothing of the old pair acts and the HA page starts clean; the pair is made again on this version (docs/HA-MAINTENANCE.md).
+	# A router that never ran the old failover has no site file and is not touched; one whose failover is still on refuses (the stop in pkg_pretend).
+	if [[ -n ${REPLACING_VERSIONS} && ( -z ${ROOT} || ${ROOT} == / ) && -e ${EPREFIX}/etc/patronus/ha-fence.site && -x ${EPREFIX}/usr/bin/patronus-cli ]]; then
+		"${EPREFIX}"/usr/bin/patronus-cli ha-sync retire-v1 \
+			|| ewarn "the old failover's leftovers were not retired: run 'patronus-cli ha-sync retire-v1' after switching failover off (docs/HA-MAINTENANCE.md)"
 	fi
 	# installs without boot environments: every kernel a top-level menu entry (GRUB can fall back to the previous one), then a fresh grub.cfg with the
 	# fallback chain. ZFS boot-environment installs (a static menu owned by the installer's hook) and image builds (ROOT set) are left alone.
